@@ -284,7 +284,7 @@ export class MusicRankingCutoffTop {
             time: Number(point.time ?? point.timestamp),
             uid: point.uid,
             value: point.value,
-        }));
+        })).filter(point => Number.isFinite(point.time));
         this.users = (topData.users ?? []).map((user) => ({
             ...user,
             ranking: 0,
@@ -339,16 +339,15 @@ export class MusicRankingCutoffTop {
     }
 
     getLatestRanking(): { uid: number, point: number }[] {
-        const result: { uid: number, point: number }[] = [];
-        if (!this.points?.length) return result;
-        const latestTime = Math.max(...this.points.map(point => point.time));
-        const latestPoints = this.points.filter(point => point.time === latestTime);
-        const snapshot = latestPoints.length ? latestPoints : this.points.slice(-10);
-        for (const element of snapshot) {
-            result.push({ uid: element.uid, point: element.value });
+        if (!this.points?.length) return [];
+        const latestTime = this.points.reduce((latest, point) => Math.max(latest, point.time), -Infinity);
+        const rankingByUid = new Map<number, { uid: number, point: number }>();
+        for (const { time, uid, value } of this.points) {
+            if (time === latestTime) {
+                rankingByUid.set(uid, { uid, point: value });
+            }
         }
-        result.sort((a, b) => b.point - a.point);
-        return result;
+        return [...rankingByUid.values()].sort((a, b) => b.point - a.point).slice(0, 10);
     }
 
     getUserByUid(id: number): {

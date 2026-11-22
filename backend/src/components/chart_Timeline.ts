@@ -23,6 +23,8 @@ interface drawTimeLineChartOptions {
   setStartToZero?: boolean;
   setYStartToZero?: boolean;
   useSegmentDash?: boolean;
+  hideSegmentGapMinutes?: number;
+  excludeFirst24h?: boolean;
   data: {
     datasets: any[];
   };
@@ -30,7 +32,10 @@ interface drawTimeLineChartOptions {
 
 // 6. 主函数：生成时间轴图表
 export async function drawTimeLineChart(
-  { start, end, setStartToZero = false, setYStartToZero = true, useSegmentDash = true, data }: drawTimeLineChartOptions,
+  {
+    start, end, setStartToZero = false, setYStartToZero = true, useSegmentDash = true,
+    hideSegmentGapMinutes, excludeFirst24h = false, data,
+  }: drawTimeLineChartOptions,
   displayLabel = false
 ) {
   const width = 800;
@@ -40,17 +45,35 @@ export async function drawTimeLineChart(
   const canvas = new Canvas(width, height);
   const ctx = canvas.getContext('2d');
 
-  // 8. 计算 y 轴最大值
-  const yMax = Math.max(
-    ...data.datasets.map((dataset: any) =>
-      Math.max(...dataset.data.map((pt: any) => pt.y))
-    )
-  );
-  const yMin = setYStartToZero ? 0 : Math.max(
-    ...data.datasets.map((dataset: any) =>
-      Math.min(...dataset.data.map((pt: any) => pt.y))
-    )
-  );
+  let highest = -Infinity;
+  let highestSeriesMinimum = -Infinity;
+  let laterMinimum = Infinity;
+  let laterMaximum = -Infinity;
+  // 歌榜用首日之后的分数确定纵轴范围，数据不足时使用全部分数。
+  const rangeStart = excludeFirst24h ? start.getTime() + 24 * 60 * 60 * 1000 : Infinity;
+  for (const dataset of data.datasets) {
+    let seriesMinimum = Infinity;
+    for (const { x, y } of dataset.data) {
+      if (!Number.isFinite(y)) continue;
+      seriesMinimum = Math.min(seriesMinimum, y);
+      highest = Math.max(highest, y);
+      if (excludeFirst24h && Number(x) >= rangeStart) {
+        laterMinimum = Math.min(laterMinimum, y);
+        laterMaximum = Math.max(laterMaximum, y);
+      }
+    }
+    if (seriesMinimum < Infinity) {
+      highestSeriesMinimum = Math.max(highestSeriesMinimum, seriesMinimum);
+    }
+  }
+
+  let yMin = setYStartToZero || highestSeriesMinimum < 1000 ? 0 : (highestSeriesMinimum - 1000) * 0.9;
+  let yMax = Number.isFinite(highest) ? (highest + 1000) * 1.1 : 1100;
+  if (laterMinimum < Infinity) {
+    const margin = Math.max((laterMaximum - laterMinimum) * 0.1, 1000);
+    yMin = Math.max(0, laterMinimum - margin);
+    yMax = laterMaximum + margin;
+  }
   if (useSegmentDash) {
     const borderDash = (context: any) => {
       const diffHours = (context.p1.parsed.x - context.p0.parsed.x) / (1000 * 60 * 60)
@@ -59,6 +82,18 @@ export async function drawTimeLineChart(
     data.datasets.forEach((dataset: any) => {
       dataset.segment = { ...dataset.segment, borderDash }
     })
+  }
+
+  if (hideSegmentGapMinutes > 0) {
+    const gapLimit = hideSegmentGapMinutes * 60 * 1000;
+    for (const dataset of data.datasets) {
+      dataset.segment = {
+        ...dataset.segment,
+        borderColor: (segment) => (
+          segment.p1.parsed.x - segment.p0.parsed.x > gapLimit ? 'transparent' : undefined
+        ),
+      };
+    }
   }
 
   // 9. 配置 Chart.js 选项
@@ -84,8 +119,8 @@ export async function drawTimeLineChart(
         display: !setStartToZero,
       },
       y: {
-        min: (setYStartToZero || yMin < 1000) ? 0 : (yMin - 1000) * 0.9,
-        max: (yMax + 1000) * 1.1,
+        min: yMin,
+        max: yMax,
       },
     },
   };

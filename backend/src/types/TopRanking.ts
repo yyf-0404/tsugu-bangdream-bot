@@ -34,7 +34,10 @@ export function normalizeLegacyTop(data: LegacyTopResponse): TopData {
         snapshots.at(-1).points.push(point);
     }
     // 旧接口以分数确定名次，同分时保留接口顺序。
-    for (const snapshot of snapshots) snapshot.points.sort((a, b) => b.value - a.value);
+    for (const snapshot of snapshots) {
+        const pointsByUid = new Map(snapshot.points.map(point => [point.uid, point]));
+        snapshot.points = [...pointsByUid.values()].sort((a, b) => b.value - a.value).slice(0, 10);
+    }
     return { points: snapshots.flatMap(snapshot => snapshot.points), snapshots, users: data.users ?? [] };
 }
 

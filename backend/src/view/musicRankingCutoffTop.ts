@@ -34,6 +34,7 @@ export async function drawMusicRankingCutoffTop(
     for (let i = 0; i < userInRankings.length; i++) {
         const color = i % 2 == 0 ? 'white' : '#f1f1f1';
         const user = musicRankingCutoffTop.getUserByUid(userInRankings[i].uid);
+        if (!user) continue;
         const playerRankingImage = await drawPlayerRankingInList(user, color, mainServer);
         if (playerRankingImage != undefined) {
             list.push(playerRankingImage);
@@ -84,5 +85,7 @@ async function drawMusicRankingTopChart(cutoffTop: MusicRankingCutoffTop) {
         end: new Date(cutoffTop.endAt),
         setYStartToZero: false,
         useSegmentDash: false,
+        hideSegmentGapMinutes: 30,
+        excludeFirst24h: true,
     }, true);
 }
