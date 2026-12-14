@@ -78,14 +78,7 @@ export async function drawCutoffListOfRecentEvent(eventId: number, tier: number,
 
         //状态
         if (cutoff.status == 'in_progress' && cutoff.latestCutoff) {
-            let predictText: string
-            if (cutoff.predictEP == null || cutoff.predictEP == 0) {
-                predictText = '?'
-            }
-            else {
-                predictText = cutoff.predictEP.toString()
-            }
-            cutoffContent.push(`当前预测线: ${predictText}\n`)
+            cutoffContent.push(`当前预测线: ${cutoff.predictionText}\n`)
             cutoffContent.push(`最新分数线: ${cutoff.latestCutoff.ep.toString()}\n`)
             cutoffContent.push(`更新时间:${changeTimefomant(cutoff.latestCutoff.time)}`)
         }

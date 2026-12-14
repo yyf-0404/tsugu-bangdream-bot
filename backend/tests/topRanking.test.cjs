@@ -196,8 +196,10 @@ test('profile fetch failure keeps observed players, using their UID as the name'
 
 test('multiple unnamed sources detect V2 independently and keep profiles on the successful source', async () => {
     const urls = [];
-    const get = apiWith(async url => {
+    const optionsUsed = [];
+    const get = apiWith(async (url, cache, retries, options) => {
         urls.push(url);
+        optionsUsed.push([retries, options]);
         if (url.startsWith('https://first.test')) {
             return url.includes('/top/history?') ? { baseline: null, samples: [{ at: 10000, type: 'GAP' }] }
                 : { points: [], users: [] };
@@ -208,6 +210,7 @@ test('multiple unnamed sources detect V2 independently and keep profiles on the 
     const data = await get(3, {}, 'event', 20, '/legacy');
     assert.equal(data.points.length, 1);
     assert.equal(data.users[0].name, 'second source');
+    assert.ok(optionsUsed.every(([retries, opts]) => retries === 1 && opts.maxRedirects === 0 && opts.timeout > 0));
     assert.deepEqual(urls, [
         'https://first.test/api/top/history?server=3&kind=event&periodId=20', 'https://first.test/legacy',
         'https://second.test/api/top/history?server=3&kind=event&periodId=20', 'https://second.test/legacy',

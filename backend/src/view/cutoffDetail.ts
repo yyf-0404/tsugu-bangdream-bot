@@ -45,20 +45,13 @@ export async function drawCutoffDetail(eventId: number, tier: number, mainServer
 
     //如果活动在进行中
     if (cutoff.status == 'in_progress') {
-        if (cutoff.predictEP == null || cutoff.predictEP == 0) {
-            var predictText = '?'
-        }
-        else {
-            var predictText = cutoff.predictEP.toString()
-        }
-
         //预测线和时速
         const cutoffs = cutoff.cutoffs
         const currentHourlyRate = calculateCurrentHourlyRate(cutoffs)
         list.push(drawListMerge([
             drawList({
                 key: '预测线',
-                text: predictText
+                text: cutoff.predictionText
             }),
 
             drawList({
@@ -93,15 +86,24 @@ export async function drawCutoffDetail(eventId: number, tier: number, mainServer
             key: '活动剩余时间',
             text: `${changeTimePeriodFormat(cutoff.endAt - time)}`
         }))
-        tempList.push(drawList({
-            key: '线性外推',
-            text: currentHourlyRate == null
-                ? '无数据'
-                : Math.round(
-                    currentHourlyRate * ((event.endAt[mainServer] - cutoff.latestCutoff.time) / 3600000)
-                    + cutoff.latestCutoff.ep
-                ).toString()
-        })),
+        if (mainServer === Server.cn) {
+            tempList.push(drawList({
+                key: '最早预测时间',
+                text: new Date(cutoff.predictionAvailableAt).toLocaleString('zh-CN', {
+                    timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+                }),
+            }))
+        } else {
+            tempList.push(drawList({
+                key: '线性外推',
+                text: currentHourlyRate == null
+                    ? '无数据'
+                    : Math.round(
+                        currentHourlyRate * ((event.endAt[mainServer] - cutoff.latestCutoff.time) / 3600000)
+                        + cutoff.latestCutoff.ep
+                    ).toString()
+            }))
+        }
         list.push(drawListMerge(tempList))
         list.push(line)
         list.push(drawList({

@@ -37,7 +37,8 @@ router.post(
 export async function commandcCutoffListOfRecentEvent(mainServer: Server, tier: number, compress: boolean, eventId?: number): Promise<Array<Buffer | string>> {
 
     if (!eventId) {
-        eventId = getPresentEvent(mainServer).eventId
+        eventId = getPresentEvent(mainServer)?.eventId
+        if (!eventId) return ['该服务器暂无活动数据']
     }
     return drawCutoffListOfRecentEvent(eventId, tier, mainServer, compress)
 

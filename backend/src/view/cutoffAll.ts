@@ -49,14 +49,7 @@ export async function drawCutoffAll(eventId: number, mainServer: Server, compres
         if (!cutoff.latestCutoff && cutoff.status !== 'ended') continue
         let cutoffContent: string[] = []
         if (cutoff.status == 'in_progress') {
-            let predictText: string
-            if (cutoff.predictEP == null || cutoff.predictEP == 0) {
-                predictText = '?'
-            }
-            else {
-                predictText = cutoff.predictEP.toString()
-            }
-            cutoffContent.push(`当前预测线: ${predictText}\n`)
+            cutoffContent.push(`当前预测线: ${cutoff.predictionText}\n`)
             cutoffContent.push(`最新分数线: ${cutoff.latestCutoff.ep.toString()}\n`)
             cutoffContent.push(`更新时间:${changeTimefomant(cutoff.latestCutoff.time)}\n`)
             cutoffContent.push(`日增：${cutoff.dailyIncrement.join('/')}`)

@@ -97,6 +97,8 @@ export async function drawCutoffChart(cutoffList: Cutoff[], setStartToZero = fal
                     });
                     continue;
                 }
+                // 国服只画模型提供的曲线，缺少走势时不补算或画水平线。
+                if (cutoff.server === Server.cn) continue;
                 const history = cutoff.getPredictionHistory()
                 if (history.length > 0) {
                     if (setStartToZero) {

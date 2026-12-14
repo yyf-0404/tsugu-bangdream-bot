@@ -34,7 +34,8 @@ router.post(
 export async function commandCutoffAll(mainServer: Server, compress: boolean, eventId?: number): Promise<Array<Buffer | string>> {
 
     if (!eventId) {
-        eventId = getPresentEvent(mainServer).eventId
+        eventId = getPresentEvent(mainServer)?.eventId
+        if (!eventId) return ['该服务器暂无活动数据']
     }
     return drawCutoffAll(eventId, mainServer, compress)
 

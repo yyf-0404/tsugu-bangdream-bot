@@ -8,10 +8,29 @@ import { logger } from '@/logger';
 import { normalizeTimestamp, getDateByServerTimezone, getServerUtcOffset, GetProbablyTimeDifference } from '@/components/list/time';
 import { getJsonAndSave } from '@/api/downloader';
 
-const predictServerURL = `${process.env.PREDICT_SERVER_URL || 'http://127.0.0.1:8000'}/predictions/`;
+const predictServerURL = (process.env.PREDICT_SERVER_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '') + '/predictions/';
+const hour = 60 * 60 * 1000;
 
 type CutoffPoint = { time: number; ep: number };
 type CutoffResponse = { result?: boolean; cutoffs: CutoffPoint[] };
+type PredictionResponse = {
+    event_id?: number;
+    server?: number;
+    tier?: number;
+    history?: CutoffPoint[];
+    latest_slice?: {
+        total_sum_hat: number;
+        prefix_curve?: CutoffPoint[];
+        issued_at_ms?: number;
+        anchor_at_ms?: number;
+    } | null;
+};
+
+function predictionPoints(points: CutoffPoint[], earliest: number, latest: number): CutoffPoint[] {
+    if (!Array.isArray(points)) return [];
+    return points.filter(p => Number.isSafeInteger(p?.time) && p.time >= earliest && p.time <= latest
+        && Number.isFinite(p.ep) && p.ep > 0);
+}
 
 function getLatestCutoffTime(cutoffs?: CutoffPoint[]): number {
     const time = Number(cutoffs?.at(-1)?.time);
@@ -108,7 +127,7 @@ export class Cutoff {
             try {
                 const data = await callAPIAndCacheResponse(
                     `${source.url}/api/tracker/data?server=${this.server}&event=${this.eventId}&tier=${this.tier}`,
-                    cacheTime, 3
+                    cacheTime, 1, { timeout: 5000, maxRedirects: 0 }
                 ) as CutoffResponse;
                 if (data?.result === false || !Array.isArray(data?.cutoffs)) continue;
                 if (!data.cutoffs.length) {
@@ -166,18 +185,11 @@ export class Cutoff {
             return;
         }
         this.latestCutoff = latestCutoff;
-        //rate
-        let rateDataList = mainAPI['rates'] as [{ server: number, type: string, tier: number, rate: number }]
-        let rateData = rateDataList.find((element) => {
-            return element.server == this.server && element.type == this.eventType && element.tier == this.tier
-        }
-        )
-        if (rateData == undefined) {
-            this.rate = null
-        }
-        else {
-            this.rate = rateData.rate
-        }
+        // 只有非国服的本地算法需要 Bestdori 的倍率表。
+        const rates = mainAPI['rates'];
+        this.rate = this.server !== Server.cn && Array.isArray(rates)
+            ? rates.find(item => item.server == this.server && item.type == this.eventType && item.tier == this.tier)?.rate ?? null
+            : null;
         try{
             this.getDailyIncrement()
         }
@@ -189,25 +201,56 @@ export class Cutoff {
         }
         this.isInitfull = true
     }
+    // 国服公开日程可能是预告时间。与 bangdream-predict 的 get_start_at 保持一致。
+    get predictionAvailableAt(): number {
+        const start = new Date(this.startAt);
+        const openingHour = this.eventId === 293 ? 16 : [312, 313].includes(this.eventId) ? 14 : 15;
+        const opening = start.setUTCHours(openingHour - 8, 0, 0, 0);
+        return Math.max(this.startAt, opening) + 24 * hour;
+    }
+
+    get predictionText(): string {
+        if (this.predictEP > 0) return String(this.predictEP);
+        if (this.server !== Server.cn) return '?';
+        return Date.now() < this.predictionAvailableAt ? '开场满24小时后开放' : '暂无预测';
+    }
+
+    private async predictCN(): Promise<number> {
+        this.predictEP = 0;
+        this.history = [];
+        this.prefix_curve = [];
+        const earliest = this.predictionAvailableAt;
+        const now = Date.now();
+        if (!Number.isFinite(earliest) || now < earliest || now > this.endAt || this.status !== 'in_progress') return 0;
+        try {
+            const data = await getJsonAndSave(
+                `${predictServerURL}${this.eventId}?server=${this.server}&tier=${this.tier}`,
+                undefined, undefined, 0, { timeout: 5000, maxRedirects: 0 },
+            ) as PredictionResponse;
+            const slice = data?.latest_slice;
+            if (!slice || !Number.isFinite(slice.total_sum_hat) || slice.total_sum_hat < 1
+                || (data.event_id != null && Number(data.event_id) !== Number(this.eventId))
+                || (data.server != null && data.server !== this.server)
+                || (data.tier != null && data.tier !== this.tier)
+                || (slice.issued_at_ms != null && !(slice.issued_at_ms >= earliest && slice.issued_at_ms <= this.endAt))
+                || (slice.anchor_at_ms != null && !(slice.anchor_at_ms >= earliest && slice.anchor_at_ms <= this.endAt))) return 0;
+            this.history = predictionPoints(data.history, earliest, Date.now());
+            // 模型以整点为结算时间，活动日程的 endAt 通常是该整点前一秒。
+            this.prefix_curve = predictionPoints(slice.prefix_curve, earliest, this.endAt + 1000);
+            this.predictEP = Math.floor(slice.total_sum_hat);
+        } catch (e) {
+            if (e.response?.status !== 404) {
+                logger('Cutoff.ts/predict', `国服 ${this.eventId} 期 T${this.tier} 预测暂不可用: ${e.message}`);
+            }
+        }
+        return this.predictEP;
+    }
+
     async predict(): Promise<number> {
         if (this.isExist == false) {
             return
         }
-        // 保留 medley 分支现有的国服外部预测服务及其历史/走势曲线。
-        if (this.server == Server.cn) {
-            try {
-                const data = await getJsonAndSave(
-                    `${predictServerURL}${this.eventId}?server=${this.server}&tier=${this.tier}`
-                );
-                this.history = data["history"] ?? [];
-                this.prefix_curve = data["latest_slice"]?.["prefix_curve"] ?? [];
-                this.predictEP = data["latest_slice"]?.["total_sum_hat"] ?? 0;
-                return this.predictEP;
-            }
-            catch (e) {
-                logger('Cutoff.ts/predict', `外部预测服务请求失败，回退到本地预测: ${e.message}`);
-            }
-        }
+        if (this.server === Server.cn) return this.predictCN();
         const event = new Event(this.eventId)
         let start_ts = Math.floor(event.startAt[this.server] / 1000)
         let end_ts = Math.floor(event.endAt[this.server] / 1000)
@@ -227,6 +270,7 @@ export class Cutoff {
         return this.predictEP
     }
     getPredictionHistory(): { time: number, ep: number }[] {
+        if (this.server === Server.cn) return this.history;
         if (this.isExist == false || !this.cutoffs) {
             return []
         }
