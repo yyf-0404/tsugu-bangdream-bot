@@ -10,16 +10,24 @@ import { getJsonAndSave } from '@/api/downloader';
 
 const predictServerURL = `${process.env.PREDICT_SERVER_URL || 'http://127.0.0.1:8000'}/predictions/`;
 
+type CutoffPoint = { time: number; ep: number };
+type CutoffResponse = { result?: boolean; cutoffs: CutoffPoint[] };
+
+function getLatestCutoffTime(cutoffs?: CutoffPoint[]): number {
+    const time = Number(cutoffs?.at(-1)?.time);
+    return Number.isFinite(time) ? time : -Infinity;
+}
+
 export class Cutoff {
     eventId: number;
     server: Server;
     tier: number;
     isExist = false;
-    cutoffs: { time: number, ep: number }[];
+    cutoffs: CutoffPoint[];
     prefix_curve: { time: number, ep: number }[] = [];
     history: { time: number, ep: number }[] = [];
     eventType: string;
-    latestCutoff: { time: number, ep: number };
+    latestCutoff: CutoffPoint;
     rate: number | null;
     predictEP: number;
     startAt: number;
@@ -50,7 +58,7 @@ export class Cutoff {
         // this.startAt = event.startAt[server]
         // this.endAt = event.endAt[server]
         // 当该活动在服务器上尚未存在时，使用预测的时间去推断startAt以及endAt，以解决部分情况下卡死及档线状态不对的问题
-        const estimatedStartAt = server == Server.cn
+        const estimatedStartAt = server == Server.cn && (event.startAt[server] == null || event.endAt[server] == null)
             ? GetProbablyTimeDifference(this.eventId, getPresentEvent(this.server))
             : undefined
         this.startAt = event.startAt[server] ?? estimatedStartAt
@@ -76,7 +84,11 @@ export class Cutoff {
         const sources = this.getTrackerSources();
         return sources[reverse ? 1 : 0]?.url ?? sources[0]?.url;
     }
-    async getFinalCutoffsData (forceReadCache:boolean = false ){
+    get hasFinalCutoff(): boolean {
+        return this.status === 'ended' && getLatestCutoffTime(this.cutoffs) >= this.endAt;
+    }
+
+    async getFinalCutoffsData(forceReadCache = false): Promise<CutoffResponse | null> {
         return await this.tryTrackerSources(forceReadCache);
     }
 
@@ -84,38 +96,39 @@ export class Cutoff {
         return resolveSourceUrls(Server[this.server], EVENTRANKING_TURNS);
     }
 
-    private async tryTrackerSources(forceReadCache: boolean): Promise<object | null> {
-        const cacheTime = forceReadCache ? 1/0 : 0;
+    private async tryTrackerSources(forceReadCache: boolean): Promise<CutoffResponse | null> {
+        const cacheTime = forceReadCache ? Infinity : 0;
         const sources = this.getTrackerSources();
         const requireFresh = !forceReadCache && this.status === 'in_progress' && [Server.cn, Server.jp].includes(this.server);
-        const freshSince = Date.now() - 45 * 60 * 1000;
-        let fallback: object | null = null;
+        const minimumTime = this.status === 'ended' ? this.endAt : requireFresh ? Date.now() - 45 * 60 * 1000 : -Infinity;
+        let fallback: CutoffResponse | null = null;
         let newestTime = -Infinity;
 
-        for (let i = 0; i < sources.length; i++) {
+        for (const source of sources) {
             try {
                 const data = await callAPIAndCacheResponse(
-                    `${sources[i].url}/api/tracker/data?server=${<number>this.server}&event=${this.eventId}&tier=${this.tier}`,
+                    `${source.url}/api/tracker/data?server=${this.server}&event=${this.eventId}&tier=${this.tier}`,
                     cacheTime, 3
-                );
-                if (data?.['result'] === false || !Array.isArray(data?.['cutoffs'])) continue;
-                if (!data['cutoffs'].length) {
+                ) as CutoffResponse;
+                if (data?.result === false || !Array.isArray(data?.cutoffs)) continue;
+                if (!data.cutoffs.length) {
                     fallback ??= data;
                     continue;
                 }
-                const latestTime = Number(data['cutoffs'].at(-1).time);
-                if (requireFresh && latestTime < freshSince) {
-                    if (latestTime > newestTime) {
-                        fallback = data;
-                        newestTime = latestTime;
-                    }
-                    logger('Cutoff.ts/tryTrackerSources', `${sources[i].name} 数据超过45分钟未更新，尝试下一个数据源`);
-                    continue;
+                const latestTime = getLatestCutoffTime(data.cutoffs);
+                if (!Number.isFinite(latestTime)) continue;
+                if (latestTime >= minimumTime) return data;
+                if (latestTime > newestTime) {
+                    fallback = data;
+                    newestTime = latestTime;
                 }
-                return data;
+                const reason = this.status === 'ended'
+                    ? `缺少 ${this.eventId} 期 T${this.tier} 终榜点`
+                    : '数据超过45分钟未更新';
+                logger('Cutoff.ts/tryTrackerSources', `${source.name} ${reason}，尝试下一个数据源`);
             } catch (e) {
                 if (e.response?.status != 404) {
-                    logger('Cutoff.ts/tryTrackerSources', `${sources[i].name}获取失败，尝试下一个`);
+                    logger('Cutoff.ts/tryTrackerSources', `${source.name}获取失败，尝试下一个`);
                 }
             }
         }
@@ -128,42 +141,31 @@ export class Cutoff {
         if (this.isExist == false) {
             return
         }
-        let cutoffData
-        //如果cutoff的活动已经结束，则使用缓存
-        const time = new Date().getTime()
-        if (time < this.endAt + 1000 * 60 * 60 * 24 * 2) {
-            cutoffData = await this.getFinalCutoffsData()
-            if (!cutoffData){
-                this.isExist = false;
-                return
+        const useCache = this.status === 'ended' && Date.now() >= this.endAt + 2 * 24 * 60 * 60 * 1000;
+        let cutoffData = await this.getFinalCutoffsData(useCache);
+        const cachedLatestTime = getLatestCutoffTime(cutoffData?.cutoffs);
+        if (useCache && cutoffData && cachedLatestTime < this.endAt) {
+            const refreshed = await this.getFinalCutoffsData();
+            if (refreshed && getLatestCutoffTime(refreshed.cutoffs) >= cachedLatestTime) {
+                cutoffData = refreshed;
             }
         }
-        else {
-            var useCache = true
-            cutoffData = await this.getFinalCutoffsData(useCache)
-            // 检查缓存是否合法
-            if (cutoffData?.["cutoffs"] && (cutoffData["cutoffs"].length==0|| (cutoffData["cutoffs"].length!=0 && this.endAt - cutoffData["cutoffs"][cutoffData["cutoffs"].length-1].time >410000) )){
-                cutoffData = await this.getFinalCutoffsData()
-            } //如果最后一个记录的时间减去endAt，校验如果差距太大就要更新
-        }
-        if (cutoffData == undefined) {
-            this.isExist = false;
-            return
-        }
-        else if (cutoffData['result'] == false) {
+        if (!cutoffData || cutoffData.result === false) {
             this.isExist = false;
             return
         }
         this.isExist = true;
-        this.cutoffs = cutoffData['cutoffs'] as { time: number, ep: number }[]
-        if (this.cutoffs.length == 0) {
-            const event = new Event(this.eventId)
-            this.latestCutoff = { time: event.startAt[this.server], ep: 0 }
-            return
+        this.cutoffs = cutoffData.cutoffs;
+        const latestCutoff = this.cutoffs.at(-1);
+        if (!latestCutoff) {
+            if (this.status !== 'ended') {
+                const event = new Event(this.eventId);
+                this.latestCutoff = { time: event.startAt[this.server], ep: 0 };
+            }
+            this.isInitfull = true;
+            return;
         }
-        else {
-            this.latestCutoff = this.cutoffs[this.cutoffs.length - 1]
-        }
+        this.latestCutoff = latestCutoff;
         //rate
         let rateDataList = mainAPI['rates'] as [{ server: number, type: string, tier: number, rate: number }]
         let rateData = rateDataList.find((element) => {
@@ -448,7 +450,7 @@ export class Cutoff {
         return result
     }
     getChartData(setStartToZero = false): { x: Date, y: number }[] {
-        if (this.isExist == false) {
+        if (!this.isExist || (this.status === 'ended' && !this.latestCutoff)) {
             return [];
         }
         let chartData: { x: Date, y: number }[] = [];

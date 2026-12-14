@@ -64,11 +64,22 @@ export const EVENTRANKING_TURNS: Record<string, string[]> = {
     "default": ["bestdori"]
 };
 
-// 歌榜数据源回退链（仅STAR_VIEWER有歌榜数据）
+// 活动日程默认共用 SpeedTracker。其他服可在 RANKING_SOURCES 单独指定。
+export const EVENT_SCHEDULE_TURNS: Record<string, string[]> = {
+    "cn": ["star_viewer"],
+    "jp": ["star_viewer"],
+    "default": []
+};
+
+// 歌榜档线按 mid 查分。Bestdori 只有前十接口支持 mid。
 export const MUSICRANKING_TURNS: Record<string, string[]> = {
     "cn": ["star_viewer"],
     "jp": ["star_viewer"],
     "default": ["star_viewer"]
+};
+
+export const MUSICRANKING_TOP_TURNS: Record<string, string[]> = {
+    "default": ["star_viewer", "bestdori"]
 };
 
 // 月榜数据源回退链

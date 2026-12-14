@@ -1,7 +1,7 @@
 {
   "name": "@yamabuki/koishi-plugin-tsugu-bangdream-bot",
   "description": "fork版tsugu-bangdream-bot，详见https://github.com/yyf-0404/tsugu-bangdream-bot",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "homepage": "https://github.com/yyf-0404/tsugu-bangdream-bot",
   "repository": {
     "type": "git",
@@ -16,7 +16,10 @@
     "assets"
   ],
   "license": "MIT",
-  "scripts": {},
+  "scripts": {
+    "build": "tsc --module node16 --moduleResolution node16 --emitDeclarationOnly false --types node --strict false",
+    "test": "npm run build && node --test tests/ycxmusic.test.cjs"
+  },
   "keywords": [
     "chatbot",
     "koishi",
@@ -45,5 +48,9 @@
   "dependencies": {
     "axios": "^1.7.4",
     "koishi": "^4.17.12"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "6.0.3"
   }
 }

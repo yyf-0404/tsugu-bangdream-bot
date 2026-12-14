@@ -75,7 +75,9 @@ function createDirIfNonExist(filepath: string) {
   }
 }
 
-export async function getJsonAndSave(url: string, directory?: string, fileName?: string, cacheTime = 0): Promise<object> {
+export type JsonRequestOptions = { timeout?: number; maxRedirects?: number };
+
+export async function getJsonAndSave(url: string, directory?: string, fileName?: string, cacheTime = 0, options?: JsonRequestOptions): Promise<object> {
   try {
     if (directory != undefined && fileName != undefined) {
       createDirIfNonExist(directory);
@@ -99,7 +101,7 @@ export async function getJsonAndSave(url: string, directory?: string, fileName?:
     const headers = eTag ? { 'If-None-Match': eTag } : {};
     let response;
     try {
-      response = await axios.get(url, { headers, responseType: 'arraybuffer' });
+      response = await axios.get(url, { ...options, headers, responseType: 'arraybuffer' });
     } catch (error) {
       if (error.response && error.response.status === 304) {
         //console.log(`ETag matches for "${url}". Using cached JSON data.`);

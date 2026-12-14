@@ -13,7 +13,7 @@ RUN npm ci
 RUN npm install -D @types/node @types/express @types/axios @types/mongodb @types/dotenv @types/express-validator @types/body-parser @types/chart.js @types/xlsx
 
 # 全局安装 TypeScript 编译器（或使用项目本地，但这里确保有 tsc 命令）
-RUN npm install -g typescript
+RUN npm install -g typescript@6.0.3
 
 # 复制源码和配置
 COPY tsconfig.json ./

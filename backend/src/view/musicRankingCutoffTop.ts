@@ -8,9 +8,8 @@ import { drawPlayerRankingInList } from '@/components/list/playerRanking';
 import { drawTimeLineChart } from '@/components/chart_Timeline';
 import { getPresetColor } from '@/types/Color';
 import { MusicRankingCutoffTop } from '@/types/MusicRankingCutoff';
-import { Song } from '@/types/Song';
 import { drawEventDatablock } from '@/components/dataBlock/event';
-import { drawSongInList } from '@/components/list/song';
+import { drawMusicRankingSongs } from '@/components/dataBlock/musicRanking';
 
 export async function drawMusicRankingCutoffTop(
     eventId: number,
@@ -25,9 +24,9 @@ export async function drawMusicRankingCutoffTop(
     }
 
     const all: Array<Canvas | Image> = [];
-    all.push(drawTitle('档线', `${serverNameFullList[mainServer]} 歌榜 10档线`));
+    all.push(drawTitle('档线', `${serverNameFullList[mainServer]} 歌榜前十`));
     all.push(await drawEventDatablock(musicRankingCutoffTop.event, [mainServer]));
-    all.push(drawDatablock({ list: [await drawSongInList(new Song(musicId))] }));
+    all.push(await drawMusicRankingSongs(musicRankingCutoffTop.event, mainServer, musicId));
 
     const list: Array<Image | Canvas> = [];
     const userInRankings = musicRankingCutoffTop.getLatestRanking();
@@ -50,7 +49,8 @@ export async function drawMusicRankingCutoffTop(
 }
 
 async function drawMusicRankingTopChart(cutoffTop: MusicRankingCutoffTop) {
-    const allData = cutoffTop.getChartData();
+    const hideSegmentGapMinutes = 30;
+    const allData = cutoffTop.getChartData(false, hideSegmentGapMinutes);
     if (!allData) {
         return new Canvas(1, 1);
     }
@@ -85,7 +85,7 @@ async function drawMusicRankingTopChart(cutoffTop: MusicRankingCutoffTop) {
         end: new Date(cutoffTop.endAt),
         setYStartToZero: false,
         useSegmentDash: false,
-        hideSegmentGapMinutes: 30,
+        hideSegmentGapMinutes,
         excludeFirst24h: true,
     }, true);
 }

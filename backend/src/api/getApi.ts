@@ -1,8 +1,8 @@
-import { getJsonAndSave } from '@/api/downloader';
+import { getJsonAndSave, JsonRequestOptions } from '@/api/downloader';
 import { getCacheDirectory, getFileNameFromUrl } from '@/api/utils';
 import { logger } from '@/logger';
 
-async function callAPIAndCacheResponse(url: string, cacheTime: number = 0, retryCount: number = 3): Promise<object> {
+async function callAPIAndCacheResponse(url: string, cacheTime: number = 0, retryCount: number = 3, options?: JsonRequestOptions): Promise<object> {
   if (url.includes('hhwx.org/api/tracker/data')) {
     url = url.replace('hhwx.org/api/tracker/data', 'hhwx.org/api/bandori/tracker/data');  // HHWX数据源修复
   }
@@ -11,7 +11,7 @@ async function callAPIAndCacheResponse(url: string, cacheTime: number = 0, retry
   //console.log('callAPIAndCacheResponse:',url,' cacheTime:',cacheTime)
   for (let attempt = 0; attempt < retryCount; attempt++) {
     try {
-      const data = await getJsonAndSave(url, cacheDir, fileName, cacheTime);
+      const data = await getJsonAndSave(url, cacheDir, fileName, cacheTime, options);
       return data;
     } catch (e) {
       if (e && e.response && e.response.status === 404) {

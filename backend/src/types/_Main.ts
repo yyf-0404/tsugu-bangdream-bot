@@ -1,12 +1,14 @@
 import { BestdoriapiPath, Bestdoriurl, configPath, MONTHRANKING_TURNS, tierListOfServer } from '@/config'
 import { callAPIAndCacheResponse } from '@/api/getApi'
 import { callRankingSources } from '@/api/rankingSources'
+import { loadEventCatalog } from '@/api/eventSchedule'
 import { readJSON } from '@/types/utils'
 import { readExcelFile } from '@/types/utils'
 import { logger } from '@/logger'
 import * as path from 'path'
 
-const mainAPI: object = {}//main对象,用于存放所有api数据,数据来源于Bestdori网站
+// 活动日程可能先于曲库和角色资料加载完成。
+const mainAPI: object = { events: {}, songs: {}, characters: {} }
 
 //加载mainAPI
 export let cardsCNfix, skillCNfix, areaItemFix, eventCharacterParameterBonusFix, songNickname
@@ -24,14 +26,15 @@ async function loadMainAPI(useCache: boolean = false) {
                 maxRetry,
             )
         }
-        if (useCache) {
-            return mainAPI[key] = await callAPIAndCacheResponse(Bestdoriurl + BestdoriapiPath[key], 1 / 0);
-        } else {
-            try {
-                return mainAPI[key] = await callAPIAndCacheResponse(Bestdoriurl + BestdoriapiPath[key]);
-            } catch (e) {
-                logger('mainAPI', `load ${key} failed`)
+        try {
+            if (key === 'events') {
+                return mainAPI[key] = await loadEventCatalog(useCache, mainAPI[key]);
             }
+            return mainAPI[key] = await callAPIAndCacheResponse(Bestdoriurl + BestdoriapiPath[key], useCache ? Infinity : 0);
+        } catch (e) {
+            // 单个资料库暂时离线时仍可用已采集的活动和榜单。
+            mainAPI[key] ??= {};
+            logger('mainAPI', `load ${key} failed`)
         }
     });
 
@@ -45,6 +48,7 @@ async function loadMainAPI(useCache: boolean = false) {
             songNickname = await readExcelFile(path.join(configPath, 'nickname_song.xlsx'))
         }
         catch (e) {
+            songNickname = [];
             logger('mainAPI', '读取nickname_song.xlsx失败')
         }
     }

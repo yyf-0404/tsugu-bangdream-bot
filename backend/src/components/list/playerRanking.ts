@@ -22,6 +22,25 @@ interface User {
 }
 
 export async function drawPlayerRankingInList(user: User, backgroudColor: string = 'white', server: Server): Promise<Canvas> {
+    if (user?.ranking == null) return;
+    try {
+        return await drawPlayerWithAssets(user, backgroudColor, server);
+    } catch {
+        // 新卡、称号或图片还没同步时保留名次和本服采集分数。
+        const canvas = new Canvas(800, 72);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = backgroudColor;
+        ctx.fillRect(0, 0, 800, 72);
+        const name = user.name?.replace(/\[[^\]]*\]/g, '') || `#${user.uid}`;
+        const score = drawText({ text: `${user.currentPt}分`, textSize: 25, maxWidth: 200 });
+        ctx.drawImage(drawText({ text: `#${user.ranking}`, textSize: 25, maxWidth: 90 }), 12, 16);
+        ctx.drawImage(drawText({ text: name, textSize: 25, maxWidth: 450 }), 110, 16);
+        ctx.drawImage(score, 790 - score.width, 16);
+        return canvas;
+    }
+}
+
+async function drawPlayerWithAssets(user: User, backgroudColor: string, server: Server): Promise<Canvas> {
     var canvas = new Canvas(800, 110);
     var ctx = canvas.getContext('2d');
     ctx.fillStyle = backgroudColor;
@@ -34,10 +53,7 @@ export async function drawPlayerRankingInList(user: User, backgroudColor: string
 
     //排名
     var rankingImage;
-    if (user.ranking == undefined) {
-        return;
-    }
-    else if (user.ranking > 0 && user.ranking <= 3) {
+    if (user.ranking > 0 && user.ranking <= 3) {
         const rankIamgeBuffer = await downloadFileCache(`${Bestdoriurl}/res/image/${Server[server]}_${user.ranking}.png`)
         rankingImage = await loadImage(rankIamgeBuffer);
         ctx.drawImage(rankingImage, 12, 45, 45, 21);

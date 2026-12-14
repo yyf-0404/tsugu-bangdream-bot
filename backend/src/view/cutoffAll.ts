@@ -3,6 +3,7 @@ import { drawList, line } from '@/components/list';
 import { drawDatablock } from '@/components/dataBlock'
 import { Image, Canvas } from 'skia-canvas'
 import { changeTimefomant } from '@/components/list/time';
+import { formatEndedCutoff } from '@/components/list/cutoff';
 import { Server } from '@/types/Server';
 import { drawTitle } from '@/components/title'
 import { outputFinalBuffer } from '@/image/output'
@@ -45,7 +46,7 @@ export async function drawCutoffAll(eventId: number, mainServer: Server, compres
     //每个档线详细数据
     for (var i in cutoffList) {
         const cutoff = cutoffList[i]
-        if (!cutoff.latestCutoff) continue
+        if (!cutoff.latestCutoff && cutoff.status !== 'ended') continue
         let cutoffContent: string[] = []
         if (cutoff.status == 'in_progress') {
             let predictText: string
@@ -61,8 +62,8 @@ export async function drawCutoffAll(eventId: number, mainServer: Server, compres
             cutoffContent.push(`日增：${cutoff.dailyIncrement.join('/')}`)
         }
         else if (cutoff.status == 'ended') {
-            cutoffContent.push(`最终分数线:${cutoff.latestCutoff.ep.toString()}\n`)
-            cutoffContent.push(`日增：${cutoff.dailyIncrement.join('/')}`)
+            cutoffContent.push(...formatEndedCutoff(cutoff));
+            if (cutoff.latestCutoff) cutoffContent.push(`日增：${cutoff.dailyIncrement.join('/')}`);
         }
 
 

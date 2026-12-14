@@ -5,12 +5,31 @@ import { drawCharacterInList } from '@/components/list/character'
 import { drawAttributeInList } from "@/components/list/attribute";
 import { Canvas } from 'skia-canvas';
 import { drawBannerImageCanvas } from '@/components/dataBlock/utils'
-import { drawTimeInList } from '@/components/list/time'
+import { changeTimefomant, drawTimeInList } from '@/components/list/time'
 import { Server } from '@/types/Server';
-import { globalDefaultServer } from '@/config'
+import { globalDefaultServer, serverNameFullList } from '@/config'
+import { logger } from '@/logger'
 
 export async function drawEventDatablock(event: Event, displayedServerList: Server[] = globalDefaultServer, topLeftText?: string) {
-    // await event.initFull()  // 这里会返回硬盘的缓存数据，但是所需数据在MainAPI中亦有提供。
+    if (!event.scheduleOnly) {
+        try {
+            return await drawEventWithAssets(event, displayedServerList, topLeftText);
+        } catch (error) {
+            logger('event', `活动 ${event.eventId} 素材未就绪，显示日程。 ${error.message}`);
+        }
+    }
+    // 采集到新活动时，即使横幅、角色资料尚未上架，依然显示本服活动及档线。
+    const server = displayedServerList.find(id => event.startAt[id] != null) ?? displayedServerList[0];
+    const list = [
+        drawList({ text: `${event.getTypeName()}   ID: ${event.eventId}` }),
+        drawList({ text: event.eventName[server] || serverNameFullList[server] }),
+        drawList({ text: `开始  ${changeTimefomant(event.startAt[server])}` }),
+        drawList({ text: `结束  ${changeTimefomant(event.endAt[server])}` }),
+    ];
+    return drawDatablock({ list: [drawListWithLine(list)], topLeftText });
+}
+
+async function drawEventWithAssets(event: Event, displayedServerList: Server[], topLeftText?: string) {
     var list = []
     var eventBannerImage = await event.getBannerImage()
     var eventBannerImageCanvas = drawBannerImageCanvas(eventBannerImage)

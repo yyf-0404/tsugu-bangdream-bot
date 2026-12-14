@@ -39,7 +39,8 @@ export async function commandCutoffDetail(mainServer: Server, tier: number, comp
         return ['请输入排名']
     }
     if (!eventId) {
-        eventId = getPresentEvent(mainServer).eventId
+        eventId = getPresentEvent(mainServer)?.eventId
+        if (!eventId) return ['该服务器暂无活动数据']
     }
     if (tier == 10) {
         return await drawCutoffEventTop(eventId, mainServer, compress);

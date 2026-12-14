@@ -3,6 +3,7 @@ import { drawList, line, drawListMerge } from '@/components/list';
 import { drawDatablock } from '@/components/dataBlock'
 import { Image, Canvas } from 'skia-canvas'
 import { changeTimePeriodFormat } from '@/components/list/time';
+import { getEndedCutoffRows } from '@/components/list/cutoff';
 import { Server } from '@/types/Server';
 import { drawTitle } from '@/components/title'
 import { outputFinalBuffer } from '@/image/output'
@@ -16,14 +17,17 @@ import mainAPI from '@/types/_Main';
 import { calculateCurrentHourlyRate } from '@/utils/cutoffRate';
 
 export async function drawCutoffDetail(eventId: number, tier: number, mainServer: Server, compress: boolean): Promise<Array<Buffer | string>> {
-    if (!mainAPI['events'][`${eventId}`]['endAt'][mainServer]) return [`错误: ${serverNameFullList[mainServer]} 活动不存在或未举办`]
+    if (!mainAPI['events'][eventId]?.endAt?.[mainServer]) return [`错误: ${serverNameFullList[mainServer]} 活动不存在或未举办`]
     var event = new Event(eventId)
     var cutoff = new Cutoff(eventId, mainServer, tier)
     if (cutoff.isExist == false) {
         return [`错误: ${serverNameFullList[mainServer]} 活动或档线不存在`]
     }
     await cutoff.initFull()
-    if(!cutoff.latestCutoff) return [`错误: ${serverNameFullList[mainServer]} 活动或档线暂不存在`]
+    if (!cutoff.latestCutoff) {
+        if (cutoff.status === 'ended') return ['终榜待更新，暂无档线数据'];
+        return [`错误: ${serverNameFullList[mainServer]} 活动或档线暂不存在`];
+    }
     /*
     if (cutoff.isExist == false) {
         return '错误: 活动或档线数据错误'
@@ -113,12 +117,9 @@ export async function drawCutoffDetail(eventId: number, tier: number, mainServer
         }))
         list.push(line)
 
-        //最新分数线
-        list.push(drawList({
-            key: '最终分数线',
-            text: cutoff.latestCutoff.ep.toString()
-        }))
-        list.push(line)
+        for (const row of getEndedCutoffRows(cutoff)) {
+            list.push(drawList(row), line);
+        }
         const tempList = []
         tempList.push((await drawList({
             key: '日增速',

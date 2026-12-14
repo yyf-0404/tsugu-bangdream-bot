@@ -3,6 +3,7 @@ import { drawList, line } from '@/components/list';
 import { drawDatablock } from '@/components/dataBlock'
 import { Image, Canvas } from 'skia-canvas'
 import { changeTimefomant } from '@/components/list/time';
+import { formatEndedCutoff } from '@/components/list/cutoff';
 import { Server } from '@/types/Server';
 import { drawTitle } from '@/components/title'
 import { outputFinalBuffer } from '@/image/output'
@@ -76,7 +77,7 @@ export async function drawCutoffListOfRecentEvent(eventId: number, tier: number,
         let cutoffContent: Array<Canvas | Image | string> = []
 
         //状态
-        if (cutoff.status == 'in_progress') {
+        if (cutoff.status == 'in_progress' && cutoff.latestCutoff) {
             let predictText: string
             if (cutoff.predictEP == null || cutoff.predictEP == 0) {
                 predictText = '?'
@@ -89,7 +90,7 @@ export async function drawCutoffListOfRecentEvent(eventId: number, tier: number,
             cutoffContent.push(`更新时间:${changeTimefomant(cutoff.latestCutoff.time)}`)
         }
         else if (cutoff.status == 'ended') {
-            cutoffContent.push(`最终分数线: ${cutoff.latestCutoff.ep.toString()}\n`)
+            cutoffContent.push(...formatEndedCutoff(cutoff));
         }
 
         list.push(drawList({

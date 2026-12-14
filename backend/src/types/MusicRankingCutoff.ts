@@ -1,6 +1,6 @@
 import { Server } from '@/types/Server';
 import { Event } from '@/types/Event';
-import { MUSICRANKING_TURNS } from '@/config';
+import { Bestdoriurl, MUSICRANKING_TOP_TURNS, MUSICRANKING_TURNS } from '@/config';
 import { predict } from '@/api/cutoff.cjs';
 import { callRankingSources } from '@/api/rankingSources';
 
@@ -32,9 +32,15 @@ type MusicRankingPlayer = {
 };
 
 type MusicRankingTopResponse = {
+    result?: boolean;
     points: MusicRankingTopPoint[];
     users: MusicRankingPlayer[];
 };
+
+function validTopPoint(point: MusicRankingTopPoint): boolean {
+    return point != null && Number.isFinite(Number(point.time ?? point.timestamp))
+        && Number.isFinite(point.uid) && Number.isFinite(point.value);
+}
 
 export class MusicRankingCutoff {
     eventId: number;
@@ -90,18 +96,12 @@ export class MusicRankingCutoff {
         }
 
         const cutoffData = await this.getFinalCutoffsData();
-        if (!cutoffData || cutoffData.result === false) {
+        if (!cutoffData?.cutoffs?.length || cutoffData.result === false) {
             this.isExist = false;
             return;
         }
 
-        this.cutoffs = cutoffData.cutoffs as { time: number, ep: number }[];
-        if (this.cutoffs.length === 0) {
-            this.latestCutoff = { time: this.startAt, ep: 0 };
-            this.isInitfull = true;
-            return;
-        }
-
+        this.cutoffs = cutoffData.cutoffs;
         this.latestCutoff = this.cutoffs[this.cutoffs.length - 1];
         if (this.status === 'in_progress') {
             this.predict();
@@ -114,6 +114,11 @@ export class MusicRankingCutoff {
             this.server,
             MUSICRANKING_TURNS,
             `/api/tracker/data?server=${<number>this.server}&event=${this.eventId}&tier=${this.tier}&mid=${this.musicId}`,
+            0, 1,
+            data => data?.result !== false && Array.isArray(data?.cutoffs) && data.cutoffs.length > 0
+                && data.cutoffs.every(point => Number.isFinite(point?.time) && Number.isFinite(point?.ep)),
+            // SpeedTracker 无数据时会重定向到 Bestdori，其档线接口忽略 mid 并返回活动总榜。
+            { timeout: 10000, maxRedirects: 0, excludeUrls: [Bestdoriurl] },
         );
     }
 
@@ -273,18 +278,22 @@ export class MusicRankingCutoffTop {
         }
         const topData = await callRankingSources<MusicRankingTopResponse>(
             this.server,
-            MUSICRANKING_TURNS,
+            MUSICRANKING_TOP_TURNS,
             `/api/eventtop/data?server=${<number>this.server}&event=${this.eventId}&mid=${this.musicId}`,
+            0, 1,
+            data => data?.result !== false && Array.isArray(data?.users) && data.users.length > 0
+                && Array.isArray(data.points) && data.points.some(validTopPoint),
+            { timeout: 15000, maxRedirects: 0 },
         );
         if (topData == undefined) {
             this.isExist = false;
             return;
         }
-        this.points = (topData.points ?? []).map((point) => ({
+        this.points = (topData.points ?? []).filter(validTopPoint).map((point) => ({
             time: Number(point.time ?? point.timestamp),
             uid: point.uid,
             value: point.value,
-        })).filter(point => Number.isFinite(point.time));
+        }));
         this.users = (topData.users ?? []).map((user) => ({
             ...user,
             ranking: 0,
@@ -308,34 +317,30 @@ export class MusicRankingCutoffTop {
         this.isInitfull = true;
     }
 
-    getChartData(setStartToZero = false): { [key: number]: { x: Date, y: number }[] } {
+    getChartData(setStartToZero = false, maxGapMinutes = 0): { [key: number]: { x: Date, y: number }[] } {
         if (this.isExist == false) {
             return;
         }
         const startY = this.points && this.points.length > 0
             ? Math.min(...this.points.slice(0, 10).map(p => p.value))
             : 0;
-        const chartDate: { [key: number]: { x: Date, y: number }[] } = {};
-        for (let i = 0; i < this.points.length; i++) {
-            const element = this.points[i];
-            if (!(element.uid in chartDate)) {
-                chartDate[element.uid] = [];
-                if (setStartToZero) {
-                    chartDate[element.uid].push({ x: new Date(0), y: startY });
-                    chartDate[element.uid].push({ x: new Date(element.time - this.startAt), y: element.value });
-                } else {
-                    chartDate[element.uid].push({ x: new Date(this.startAt), y: startY });
-                    chartDate[element.uid].push({ x: new Date(element.time), y: element.value });
-                }
+        const chartData: { [key: number]: { x: Date, y: number }[] } = {};
+        const offset = setStartToZero ? this.startAt : 0;
+        const maxGap = maxGapMinutes * 60_000;
+        for (const { uid, time, value } of this.points) {
+            const series = chartData[uid] ??= [{ x: new Date(this.startAt - offset), y: startY }];
+            const x = time - offset;
+            const last = series[series.length - 1];
+            const previous = series[series.length - 2];
+            // 同分的水平线只需端点，保留采集中断处，避免压缩后被图表当成长时间断档。
+            if (maxGap > 0 && series.length >= 3 && previous.y === value && last.y === value
+                && previous.x <= last.x && last.x.getTime() <= x && x - previous.x.getTime() <= maxGap) {
+                last.x.setTime(x);
             } else {
-                if (setStartToZero) {
-                    chartDate[element.uid].push({ x: new Date(element.time - this.startAt), y: element.value });
-                } else {
-                    chartDate[element.uid].push({ x: new Date(element.time), y: element.value });
-                }
+                series.push({ x: new Date(x), y: value });
             }
         }
-        return chartDate;
+        return chartData;
     }
 
     getLatestRanking(): { uid: number, point: number }[] {

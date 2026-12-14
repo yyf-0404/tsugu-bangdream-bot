@@ -1,5 +1,6 @@
 import { Event, getRecentEventListByEventAndServer } from '@/types/Event';
 import { drawList, line } from '@/components/list';
+import { formatEndedCutoff } from '@/components/list/cutoff';
 import { drawDatablock } from '@/components/dataBlock'
 import { Image, Canvas } from 'skia-canvas'
 import { Server } from '@/types/Server';
@@ -19,6 +20,7 @@ export async function drawEventReportCutoffDetail(eventId: number, tier: number,
     await cutoff.initFull()
 
     if (!cutoff.isExist) {
+        if (cutoff.status === 'ended') return ['终榜待更新，暂无档线数据'];
         return ['错误: 活动或档线数据错误']
     }
 
@@ -31,7 +33,9 @@ export async function drawEventReportCutoffDetail(eventId: number, tier: number,
     //最新分数线
     list.push(drawList({
         key: '实时档线',
-        content: [`最终档线: ${cutoff.latestCutoff.ep.toString()}`],
+        content: cutoff.status === 'ended'
+            ? formatEndedCutoff(cutoff)
+            : [`最新分数线: ${cutoff.latestCutoff?.ep ?? '暂无数据'}`],
         textSize: 30,
     }))
 
@@ -70,9 +74,11 @@ export async function drawEventReportCutoffDetail(eventId: number, tier: number,
     for (let i = recentEventList.length - 1; i >= 0; i--) {
         const cutoff = new Cutoff(recentEventList[i].eventId, mainServer, tier)
         await cutoff.initFull()
-        recentEventCutoffList.push(cutoff)
+        if (cutoff.hasFinalCutoff) recentEventCutoffList.push(cutoff);
     }
-    list.push(await drawCutoffHistoryChart(recentEventCutoffList))
+    list.push(recentEventCutoffList.length
+        ? await drawCutoffHistoryChart(recentEventCutoffList)
+        : drawList({ text: '暂无可用终榜' }));
 
     //创建最终输出数组
     var listImage = drawDatablock({ list })

@@ -31,7 +31,6 @@ import { globalDefaultServer, tsuguUser } from './config'
 import { tierListOfServerToString, checkLeftDigits, paresMessageList, stringArrayToNumberArray, parseTimeToMinutes, parseDate } from './utils'
 import { getRemoteDBUserData } from './api/remoteDB'
 import { serverNameFuzzySearchResult, getFuzzySearchResult } from './api/fuzzySearch'
-import {} from 'koishi-plugin-adapter-onebot'
 import { Player } from './types/Player'
 import { isInteger } from './commands/utils'
 
@@ -781,31 +780,41 @@ export function apply(ctx: Context, config: Config) {
       return paresMessageList(list)
     })
 
-  ctx.command('ycxmusic <tier:integer> <music> [eventId] [serverName]', '查询指定档位的歌曲排名预测线', cmdConfig)
-    .usage(`tier=10 时返回前十线；必须指定歌曲 ID 或名称\n可用档线:\n${tierListOfServerToString()}`)
-    .action(async ({ session }, tier, music, eventId, serverName) => {
-      if (tier == undefined || music == undefined) {
-        return '错误: 指令不完整，需要指定档位和歌曲\n使用以下指令以查看帮助:\n  help ycxmusic'
-      }
-      if (eventId !== undefined && isNaN(Number(eventId))) {
-        serverName = eventId
-        eventId = undefined
+  ctx.command('ycxmusic <tier:integer> [eventOrMusic] [eventOrServer] [serverName]', '查询活动歌榜', cmdConfig)
+    .alias('歌榜')
+    .usage('ycxmusic <档位> [活动ID] [服务器]，默认查询本期全部歌曲，10 档显示每首歌的前十。\n' +
+      '查单曲可用 ycxmusic <档位> <歌曲ID> [活动ID] [服务器]。单个数字若匹配本期歌曲，优先查单曲。\n' +
+      '编号重合时，可用 ycxmusic 1000 全部 329 cn 指定整期。组曲只显示一张合计榜。\n' +
+      '可用档位 10、20、30、40、50、100、200、300、500、1000、2000、5000、10000、20000、50000、100000')
+    .example('ycxmusic 1000  查询当前活动全部歌曲的 T1000')
+    .example('ycxmusic 10 jp  查询日服当前活动各曲前十')
+    .example('ycxmusic 1000 329 cn  查询国服 329 期全部歌曲')
+    .example('ycxmusic 1000 448 329 cn  只查询 329 期歌曲 448')
+    .action(async ({ session }, tier, eventOrMusic, eventOrServer, serverName) => {
+      if (tier == undefined || tier < 1) return '请输入档位，例如 ycxmusic 1000'
+      const eventId = eventOrServer !== undefined && /^\d+$/.test(eventOrServer) ? Number(eventOrServer) : undefined
+      if (eventId === undefined && eventOrServer !== undefined) {
+        if (serverName !== undefined) return '活动 ID 应为数字，例如 ycxmusic 1000 448 329 cn'
+        serverName = eventOrServer
       }
       const tsuguUserData = await observeUserTsugu(session)
       let mainServer: Server = tsuguUserData.mainServer
+      let music: string | number | undefined = eventOrMusic === '全部' ? undefined : eventOrMusic
       if (serverName) {
         const matchedServer = await serverNameFuzzySearchResult(config, serverName)
         if (matchedServer == -1) return '错误: 服务器名未能匹配任何服务器'
         mainServer = matchedServer
+      } else if (eventId === undefined && typeof music === 'string' && !/^\d+$/.test(music)) {
+        // 单独的服务器名和旧版歌名占用同一个参数位置。
+        const matchedServer = await serverNameFuzzySearchResult(config, music)
+        if (matchedServer !== -1) {
+          mainServer = matchedServer
+          music = undefined
+        }
       }
-      const musicQuery = /^\d+$/.test(String(music)) ? Number(music) : music
-      const list = await commandCutOffMusic(
-        config,
-        mainServer,
-        Number(tier),
-        musicQuery,
-        eventId === undefined ? undefined : Number(eventId),
-      )
+      if (typeof music === 'string' && /^\d+$/.test(music)) music = Number(music)
+      if (eventId === 0 || music === 0) return '活动和歌曲 ID 需为正整数'
+      const list = await commandCutOffMusic(config, mainServer, tier, music, eventId)
       return paresMessageList(list)
     })
 

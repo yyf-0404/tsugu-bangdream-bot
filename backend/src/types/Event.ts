@@ -36,6 +36,7 @@ export interface EventTeamList {
 export class Event {
     eventId: number;
     isExist: boolean = false;
+    scheduleOnly: boolean = false;
     isInitFull = false;
     eventType: string;
     eventName: Array<string | null>;
@@ -60,6 +61,7 @@ export class Event {
         percent: number;
         seq: number;
     }>;
+    musicRankingIds?: Array<number[] | null>
     musics?: Array<
         Array<
             {
@@ -135,16 +137,21 @@ export class Event {
             return
         }
         this.isExist = true;
+        this.scheduleOnly = !Array.isArray(eventData.attributes) || !Array.isArray(eventData.characters)
         this.assetBundleName = eventData['assetBundleName']
         this.eventType = eventData['eventType'];
         this.eventName = eventData['eventName'];
         this.bannerAssetBundleName = eventData['bannerAssetBundleName'];
         this.startAt = stringToNumberArray(eventData['startAt']);
         this.endAt = stringToNumberArray(eventData['endAt']);
-        this.attributes = eventData['attributes'];
-        this.characters = eventData['characters'];
-        this.members = eventData['members'];
-        this.rewardCards = eventData['rewardCards'];
+        this.attributes = eventData['attributes'] ?? [];
+        this.characters = eventData['characters'] ?? [];
+        this.members = eventData['members'] ?? [];
+        this.musics = eventData['musics'];
+        this.musicRankingIds = eventData['musicRankingIds'];
+        this.rewardCards = eventData['rewardCards'] ?? [];
+        this.publicStartAt = stringToNumberArray(eventData['publicStartAt'] ?? []);
+        this.publicEndAt = stringToNumberArray(eventData['publicEndAt'] ?? []);
         this.teamList = eventData['teamList'] ?? { entries: [] };
         //用于模糊搜索
         this.characterId = []
@@ -166,12 +173,25 @@ export class Event {
                 break
             }
         }
-        if (isSameBand) {
+        if (isSameBand && this.characters.length) {
             this.bandId.push(new Character(this.characters[0].characterId).bandId)
         }
         else {
             this.bandId.push(0)
         }
+    }
+    getRankingMusicIds(server: Server): number[] {
+        // 组曲的 mid=1 只标识合计榜，不能作为曲目展示。
+        const captured = this.musicRankingIds?.[server];
+        if (this.eventType !== 'medley' && captured?.length) {
+            return [...new Set(captured.filter(id => Number.isSafeInteger(id) && id > 0))];
+        }
+        const local = this.musics?.[server];
+        // 旧接口没有采集清单时才借用其他服候选，分数始终向本服核实。
+        const tracks = local?.length || this.musicRankingIds || this.eventType === 'medley'
+            ? local ?? [] : (this.musics ?? []).flatMap(list => list ?? []);
+        const ids = tracks.map(track => track.musicId).filter(id => Number.isSafeInteger(id) && id > 0);
+        return [...new Set(ids)];
     }
     async initFull(useCache: boolean = true) {
         if (this.isInitFull) {
@@ -183,21 +203,27 @@ export class Event {
         }
         const eventData = await this.getData(!useCache)
         this.isInitFull = true;
-        this.eventType = eventData['eventType'];
-        this.eventName = eventData['eventName'];
-        this.assetBundleName = eventData['assetBundleName'];
-        this.bannerAssetBundleName = eventData['bannerAssetBundleName'];
-        this.startAt = stringToNumberArray(eventData['startAt']);
-        this.endAt = stringToNumberArray(eventData['endAt']);
+        this.eventType ??= eventData['eventType'];
+        this.eventName = this.eventName.map((name, i) => name ?? eventData['eventName'][i]);
+        this.assetBundleName ??= eventData['assetBundleName'];
+        this.bannerAssetBundleName ??= eventData['bannerAssetBundleName'];
+        this.startAt = stringToNumberArray(eventData['startAt']).map((time, i) => this.startAt[i] ?? time);
+        this.endAt = stringToNumberArray(eventData['endAt']).map((time, i) => this.endAt[i] ?? time);
         this.attributes = eventData['attributes'];
         this.characters = eventData['characters'];
         this.eventAttributeAndCharacterBonus = eventData['eventAttributeAndCharacterBonus'];
-        this.musics = eventData['musics'];
-        this.rewardCards = eventData['rewardCards'];
+        // 详情可补奖励信息，不能替换本服采集到的曲目或顺序。
+        this.musics = eventData['musics']?.map((list, i) => {
+            const local = this.musics?.[i];
+            if (!local?.length) return list;
+            return local.map(track => list?.find(item => item.musicId === track.musicId) ?? track);
+        }) ?? this.musics;
+        if (!this.rewardCards.length) this.rewardCards = eventData['rewardCards'] ?? [];
+        this.scheduleOnly = false;
         //other
         //this.enableFlag = eventData['enableFlag'];
-        this.publicStartAt = stringToNumberArray(eventData['publicStartAt']);
-        this.publicEndAt = stringToNumberArray(eventData['publicEndAt']);
+        this.publicStartAt = stringToNumberArray(eventData['publicStartAt']).map((time, i) => this.publicStartAt[i] ?? time);
+        this.publicEndAt = stringToNumberArray(eventData['publicEndAt']).map((time, i) => this.publicEndAt[i] ?? time);
         this.pointRewards = eventData['pointRewards'];
         this.rankingRewards = eventData['rankingRewards'];
         this.teamList = eventData['teamList'] ?? { entries: [] };
@@ -225,14 +251,17 @@ export class Event {
         var time = update ? 0 : 1 / 0
         var eventData = await callAPIAndCacheResponse(`${Bestdoriurl}/api/events/${this.eventId}.json`, time);
         eventData["eventCharacterParameterBonus"] = eventData["eventCharacterParameterBonus"] ?? eventCharacterParameterBonusFix[this.eventId.toString()]
-        if (!update && !arraysEqual(eventData['startAt'],mainAPI['events'][this.eventId.toString()]['startAt'])){
+        const summary = mainAPI['events'][this.eventId.toString()]
+        if (!update && !arraysEqual(eventData['startAt'], summary.bestdoriStartAt ?? summary.startAt)){
             eventData = await callAPIAndCacheResponse(`${Bestdoriurl}/api/events/${this.eventId}.json`, 0)
         }
         return eventData
     }
     async getBannerImage(displayedServerList: Server[] = globalDefaultServer): Promise<Image> {
         if (!displayedServerList) displayedServerList = globalDefaultServer
-        var server = getServerByPriority(this.startAt, displayedServerList)
+        // 排名源已发布活动时间时，Bestdori 可能还没有本服素材。
+        const assetDates = mainAPI['events'][this.eventId]?.bestdoriStartAt ?? this.startAt
+        var server = getServerByPriority(assetDates, displayedServerList)
         try {
             var BannerImageBuffer = await downloadFileCache(`${Bestdoriurl}/assets/${Server[server]}/event/${this.assetBundleName}/images_rip/banner.png`, false)
             return await loadImage(BannerImageBuffer)
@@ -279,7 +308,7 @@ export class Event {
     }
     getTypeName() {
         if (typeName[this.eventType] == undefined) {
-            return this.eventType
+            return this.eventType || '活动'
         }
         return typeName[this.eventType]
     }
@@ -453,46 +482,28 @@ export class Event {
 }
 
 //获取当前进行中的活动,如果期间没有活动，则返回上一个刚结束的活动
-export function getPresentEvent(server: Server, time?: number) {
-    if (!time) {
-        time = Date.now()
-    }
-    var eventList: Array<number> = []
-    var eventListMain = mainAPI['events']
-    for (var key in eventListMain) {
-        var event = new Event(parseInt(key))
-        //如果在活动进行时
-        if (event.startAt[server] != null && event.endAt[server] != null) {
-            if (event.startAt[server] - 1000 * 60 * 60 * 24 <= time && event.endAt[server] >= time) {
-                //提前一天
-                eventList.push(parseInt(key))
-            }
+export function getPresentEvent(server: Server, time: number = Date.now()) {
+    let active: { id: number; start: number };
+    let upcoming: { id: number; start: number };
+    let previous: { id: number; end: number };
+    // 按本服真实时间选活动，避免提前收录的下一期盖过仍在进行的活动。
+    const events = mainAPI['events'];
+    for (const key in events) {
+        const id = Number(key);
+        const start = Number(events[key]?.startAt?.[server]);
+        const end = Number(events[key]?.endAt?.[server]);
+        if (!(start > 0 && end > start)) continue;
+        if (start <= time && time <= end) {
+            if (!active || start >= active.start) active = { id, start };
+        } else if (start > time && start - time <= 24 * 60 * 60 * 1000) {
+            if (!upcoming || start < upcoming.start) upcoming = { id, start };
+        } else if (end < time && (!previous || end > previous.end)) {
+            previous = { id, end };
         }
     }
-    let eventEndAtFlags:number = 0
-    //如果没有活动进行中，则返回上一个刚结束的活动
-    if (eventList.length == 0) {
-        for (var key in eventListMain) {
-            var event = new Event(parseInt(key))
-            //如果在活动进行时
-            if (event.startAt[server] != null && event.endAt[server] != null) {
-                if (event.endAt[server] <= time) {
-                    if(event.endAt[server] > eventEndAtFlags){
-                        eventList.push(parseInt(key))
-                        eventEndAtFlags = event.endAt[server]
-                    }
-                }
-            }
-        }
-    }
-
-    //如果没有活动，则返回null
-    if (eventList.length == 0) {
-        return null
-    }
-
-    //如果有多个活动，则返回最后一个
-    return new Event(eventList[eventList.length - 1])
+    // 沿用休息日规则，开场前一天可查下一期，其余时间查最近结束的一期。
+    const selected = active ?? upcoming ?? previous;
+    return selected ? new Event(selected.id) : null;
 }
 
 //根据服务器，将活动列表排序

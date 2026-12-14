@@ -7,9 +7,8 @@ import { drawList, line, drawListMerge } from '@/components/list';
 import { changeTimePeriodFormat } from '@/components/list/time';
 import { outputFinalBuffer } from '@/image/output';
 import { MusicRankingCutoff } from '@/types/MusicRankingCutoff';
-import { Song } from '@/types/Song';
 import { drawEventDatablock } from '@/components/dataBlock/event';
-import { drawSongInList } from '@/components/list/song';
+import { drawMusicRankingSongs } from '@/components/dataBlock/musicRanking';
 import { drawTimeLineChart } from '@/components/chart_Timeline';
 import { getPresetColor } from '@/types/Color';
 import { calculateCurrentHourlyRate } from '@/utils/cutoffRate';
@@ -33,13 +32,12 @@ export async function drawMusicRankingCutoffDetail(
     const all: Array<Canvas | Image> = [];
     all.push(drawTitle('预测线', `${serverNameFullList[mainServer]} 歌榜 T${tier}档线`));
     all.push(await drawEventDatablock(cutoff.event, [mainServer]));
-    all.push(drawDatablock({ list: [await drawSongInList(new Song(musicId))] }));
+    all.push(await drawMusicRankingSongs(cutoff.event, mainServer, musicId));
 
     const list: Array<Image | Canvas> = [];
     const time = Date.now();
 
     if (cutoff.status == 'in_progress') {
-        cutoff.predict();
         const predictText = cutoff.predictEP == null || cutoff.predictEP == 0 ? '?' : cutoff.predictEP.toString();
         const cutoffs = cutoff.cutoffs;
         const currentHourlyRate = calculateCurrentHourlyRate(cutoffs);
